@@ -1,0 +1,57 @@
+name: Radio DJ notify
+ 
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # every 5 minutes (GitHub's minimum); may run a few minutes late
+  workflow_dispatch:         # lets you run it manually from the Actions tab
+ 
+permissions:
+  contents: write            # needed to save the "last DJ" state file
+ 
+concurrency:
+  group: radio-dj-notify
+  cancel-in-progress: false
+ 
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+ 
+      - name: Check DJ and notify
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          mkdir -p state
+          json=$(curl -fsS --max-time 20 https://r-a-d.io/api) || { echo "API unreachable, skipping"; exit 0; }
+ 
+          dj=$(jq -r '.main.dj.djname // empty' <<<"$json")
+          afk=$(jq -r '.main.isafkstream' <<<"$json")
+          [ -z "$dj" ] && exit 0
+ 
+          # Auto-streamer (Hanyuu) playing = nobody live
+          if [ "$afk" = "true" ] || [ "$afk" = "1" ]; then dj="AFK"; fi
+ 
+          last=$(cat state/last_dj.txt 2>/dev/null || true)
+ 
+          if [ "$dj" != "$last" ]; then
+            echo "$dj" > state/last_dj.txt
+            if [ "$dj" != "AFK" ]; then
+              curl -fsS --max-time 20 \
+                -H "Title: R/a/dio" \
+                -H "Click: https://r-a-d.io/" \
+                -d "$dj is now streaming" \
+                "https://ntfy.sh/$NTFY_TOPIC" >/dev/null
+            fi
+          fi
+ 
+      - name: Save state
+        run: |
+          if [ -n "$(git status --porcelain state)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state
+            git commit -m "Update last DJ"
+            git push
+          fi
+ 
