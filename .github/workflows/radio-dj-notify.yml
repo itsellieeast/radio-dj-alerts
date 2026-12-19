@@ -20,29 +20,44 @@ jobs:
  
       - name: Check DJ and notify
         env:
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOPIC: radio-dj-alerts-xk39fj28
         run: |
           mkdir -p state
-          json=$(curl -fsS --max-time 20 https://r-a-d.io/api) || { echo "API unreachable, skipping"; exit 0; }
  
-          dj=$(jq -r '.main.dj.djname // empty' <<<"$json")
+          # Cache-buster + no-cache header so we never read a stale cached response
+          json=$(curl -fsS --max-time 20 -H "Cache-Control: no-cache" \
+                   "https://r-a-d.io/api?t=$(date +%s)") \
+            || { echo "API unreachable, skipping"; exit 0; }
+ 
           afk=$(jq -r '.main.isafkstream' <<<"$json")
-          [ -z "$dj" ] && exit 0
+          dj_id=$(jq -r '.main.dj.id // empty' <<<"$json")
+          dj_name=$(jq -r '.main.dj.djname // empty' <<<"$json")
+          irc_name=$(jq -r '.main.djname // empty' <<<"$json")
  
-          # Auto-streamer (Hanyuu) playing = nobody live
-          if [ "$afk" = "true" ] || [ "$afk" = "1" ]; then dj="AFK"; fi
+          if [ -z "$dj_name" ] && [ -z "$irc_name" ] && [ "$afk" != "true" ] && [ "$afk" != "1" ]; then
+            echo "No DJ info in response, skipping"; exit 0
+          fi
+ 
+          # Build a "fingerprint" of who is on air. Any change in it triggers a notification,
+          # including one human DJ taking over directly from another.
+          if [ "$afk" = "true" ] || [ "$afk" = "1" ]; then
+            fingerprint="AFK"
+            message="The auto streamer (AFK) is now streaming"
+          else
+            fingerprint="DJ|${dj_id}|${dj_name}|${irc_name}"
+            message="${dj_name:-$irc_name} is now streaming"
+          fi
  
           last=$(cat state/last_dj.txt 2>/dev/null || true)
+          echo "last=[$last] now=[$fingerprint]"
  
-          if [ "$dj" != "$last" ]; then
-            echo "$dj" > state/last_dj.txt
-            if [ "$dj" != "AFK" ]; then
-              curl -fsS --max-time 20 \
-                -H "Title: R/a/dio" \
-                -H "Click: https://r-a-d.io/" \
-                -d "$dj is now streaming" \
-                "https://ntfy.sh/$NTFY_TOPIC" >/dev/null
-            fi
+          if [ "$fingerprint" != "$last" ]; then
+            echo "$fingerprint" > state/last_dj.txt
+            curl -fsS --max-time 20 \
+              -H "Title: R/a/dio" \
+              -H "Click: https://r-a-d.io/" \
+              -d "$message" \
+              "https://ntfy.sh/$NTFY_TOPIC" >/dev/null
           fi
  
       - name: Save state
