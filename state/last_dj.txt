@@ -1,1 +1,1 @@
-DJ|100|HEADLINER|guest_helpmepickadjname
+DJ|99|DJinn|guest_djinn
